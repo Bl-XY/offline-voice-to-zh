@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId 'app.t2t.offlinevoice'
-        minSdk 31
+        minSdk 23
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 5
+        versionName '0.4.1'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
         externalNativeBuild {
             cmake {
@@ -22,6 +22,7 @@ android {
             }
         }
     }
+    buildFeatures { buildConfig true }
     externalNativeBuild {
         cmake {
             path 'src/main/cpp/CMakeLists.txt'
@@ -39,6 +40,8 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            // Robolectric loads multiple Android framework images in the same test JVM.
+            maxHeapSize = '1536m'
             systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
         }
     }

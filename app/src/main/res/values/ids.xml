@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="language" type="id" />
+    <item name="appearance" type="id" />
+    <item name="playback" type="id" />
+    <item name="playback_position" type="id" />
+    <item name="keep_audio" type="id" />
+    <item name="speech_state" type="id" />
+    <item name="translation_state" type="id" />
+    <item name="status" type="id" />
+    <item name="model_notice" type="id" />
+    <item name="speak" type="id" />
+    <item name="cancel_voice" type="id" />
+    <item name="prepare_translation" type="id" />
+    <item name="prepare_speech" type="id" />
+    <item name="switch_speech" type="id" />
+    <item name="translate" type="id" />
+    <item name="original" type="id" />
+    <item name="chinese" type="id" />
+    <item name="switch_direction" type="id" />
+    <item name="chinese_input" type="id" />
+    <item name="foreign" type="id" />
+    <item name="translate_text" type="id" />
+    <item name="copy_original" type="id" />
+    <item name="copy_output" type="id" />
+    <item name="clear" type="id" />
+</resources>

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jar binary
+*.zip binary
+*.bin binary
+app/src/main/assets/voice-ui.js -text linguist-generated=true
