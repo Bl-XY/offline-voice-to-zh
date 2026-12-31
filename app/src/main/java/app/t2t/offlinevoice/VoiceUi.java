@@ -54,6 +54,8 @@ final class VoiceUi {
     final Button cancel;
     final Button copyOriginal;
     final Button copyOutput;
+    final Button readTranslation;
+    final TextView readerNotice;
     final Button translate;
     final Button clear;
     final Button playback;
@@ -103,9 +105,6 @@ final class VoiceUi {
         appearance.setId(R.id.appearance);
         bar.addView(appearance, new LinearLayout.LayoutParams(-2, -2));
         add(page, bar, 0);
-        TextView heading = label(R.string.app_name, 34, INK, true);
-        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        add(page, heading, 6);
         subtitle = label(R.string.subtitle, 15, MUTED, false);
         add(page, subtitle, 2);
 
@@ -193,6 +192,12 @@ final class VoiceUi {
         output.setTextIsSelectable(true);
         output.setSaveEnabled(false);
         add(translationCard, output, 2);
+        readTranslation = button(R.string.read_translation, false);
+        readTranslation.setId(R.id.read_translation);
+        add(translationCard, readTranslation, 10);
+        readerNotice = label(0, 14, MUTED, false);
+        readerNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(translationCard, readerNotice, 5);
         translate = button(R.string.translate_again, false);
         translate.setId(R.id.translate);
         add(translationCard, translate, 12);

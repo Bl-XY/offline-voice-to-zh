@@ -8,6 +8,7 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -41,6 +42,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
     private VoiceUi ui;
     private GlassUi glass;
     private final VoicePlayer player = new VoicePlayer(this::audioChanged);
+    private TranslationReader reader;
     private boolean keepAudio;
     private String theme;
     private int revision;
@@ -160,6 +162,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
         });
         ui.copyOriginal.setOnClickListener(v -> copy(textMode() ? R.string.chinese_input : R.string.original, input()));
         ui.copyOutput.setOnClickListener(v -> copy(textMode() ? R.string.foreign_output : R.string.chinese, output()));
+        ui.readTranslation.setOnClickListener(v -> toggleReading());
         ui.clear.setOnClickListener(v -> {
             if (textMode()) {
                 ui.chineseInput.setText("");
@@ -234,6 +237,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
 
     private void switchDirection() {
         if (isRecording()) return;
+        stopReading();
         player.pause();
         hideKeyboard();
         abandonTranslation();
@@ -246,6 +250,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
     }
 
     private void resetForeignResult() {
+        stopReading();
         abandonTranslation();
         foreign = "";
         foreignPlaceholder = R.string.foreign_empty;
@@ -288,6 +293,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
 
     @Override protected void onPause() {
         visible = false;
+        stopReading();
         player.clear();
         renderPlayback();
         syncGlass();
@@ -311,6 +317,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        stopReading();
         if (glass != null) glass.close();
         player.clear();
         main.removeCallbacksAndMessages(null);
@@ -548,6 +555,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
         Language selected = textMode() ? language : resultLanguage;
         String text = input().strip();
         if (phase != Phase.IDLE || selected == null || text.isEmpty()) return;
+        stopReading();
         int current = ++operation;
         if (textMode()) foreign = "";
         phase = Phase.TRANSLATING;
@@ -690,6 +698,8 @@ public class MainActivity extends Activity implements GlassUi.Host {
         ui.visible(ui.cancel, recording);
         renderInputActions();
         ui.visible(ui.copyOutput, !recording && !output().isEmpty());
+        ui.visible(ui.readTranslation, text && idle && !foreign.isEmpty());
+        ui.visible(ui.readerNotice, ui.readerNotice.length() > 0);
         ui.translateText.setText(text && !idle ? R.string.text_translating : R.string.translate_text);
         ui.refresh.setEnabled(idle);
         boolean canSwitch = !text && bundledSpeech.available() && speech.available() && !speechChecking
@@ -711,6 +721,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
 
     @Override public void fallback() {
         glass = null;
+        stopReading();
         player.clear();
         updateSystemBars(isDark());
         render();
@@ -727,6 +738,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
 
     private void updateSystemBars(boolean dark) {
         int background = dark ? 0xff0b142e : 0xffe5f7ff;
+        getWindow().setBackgroundDrawable(new ColorDrawable(background));
         getWindow().setStatusBarColor(background);
         if (Build.VERSION.SDK_INT >= 27) getWindow().setNavigationBarColor(dark ? 0xff151f71 : 0xffcaecff);
         if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
@@ -769,6 +781,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
                 theme = mode;
                 getPreferences(MODE_PRIVATE).edit().putString("theme", mode).apply();
                 updateSystemBars(isDark());
+                return; // The page already applied this theme. No translation state changed.
             }
             case "keep" -> {
                 if (isRecording()) return;
@@ -785,12 +798,41 @@ public class MainActivity extends Activity implements GlassUi.Host {
             case "clear" -> activate(ui.clear);
             case "copyInput" -> activate(ui.copyOriginal);
             case "copyOutput" -> activate(ui.copyOutput);
+            case "readTranslation" -> activate(ui.readTranslation);
+            case "stopReading" -> stopReading();
             case "prepare" -> activate(ui.prepareTranslation);
             case "prepareSpeech" -> activate(ui.prepareSpeech);
             case "switchSpeech" -> activate(ui.switchSpeech);
             case "refresh" -> activate(ui.refresh);
             default -> { return; }
         }
+        syncGlass();
+    }
+
+    private void toggleReading() {
+        if (reader != null) {
+            stopReading();
+            return;
+        }
+        if (!visible || !textMode() || phase != Phase.IDLE || foreign.isEmpty()) return;
+        hideKeyboard();
+        reader = new TranslationReader();
+        setReaderState(0);
+        reader.start(this, language, foreign, error -> {
+            reader = null;
+            if (!destroyed) setReaderState(error);
+        });
+    }
+
+    private void stopReading() {
+        if (reader != null) reader.stop();
+        else if (ui.readerNotice.length() > 0) setReaderState(0);
+    }
+
+    private void setReaderState(int error) {
+        ui.readTranslation.setText(reader == null ? R.string.read_translation : R.string.stop_reading);
+        ui.readerNotice.setText(error == 0 ? "" : getString(error, language.label));
+        ui.visible(ui.readerNotice, error != 0);
         syncGlass();
     }
 
@@ -847,6 +889,7 @@ public class MainActivity extends Activity implements GlassUi.Host {
         return new JSONObject().put("version", BuildConfig.VERSION_NAME)
                 .put("theme", theme).put("systemDark", systemDark()).put("keep", keepAudio)
                 .put("audio", player.state()).put("labels", labels).put("index", language.ordinal())
+                .put("reading", reader != null).put("readerNotice", ui.readerNotice.getText().toString())
                 .put("text", textMode()).put("revision", revision).put("draft", ui.chineseInput.getText().toString())
                 .put("source", isRecording() ? partial : original).put("result", isRecording() ? "" : output())
                 .put("resultLabel", resultLanguage == null || isRecording() ? "" : resultLanguage.label)

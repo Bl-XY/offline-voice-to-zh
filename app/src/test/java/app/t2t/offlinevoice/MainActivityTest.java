@@ -14,7 +14,12 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebMessage;
+import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -39,10 +44,15 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowNetworkInfo;
 import org.robolectric.shadows.ShadowSpeechRecognizer;
+import org.robolectric.shadows.ShadowTextToSpeech;
+import org.robolectric.shadows.ShadowWebSettings;
+import org.robolectric.shadows.ShadowWebView;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import app.t2t.offlinevoice.LocalTranslation.Direction;
 
@@ -206,6 +216,46 @@ public class MainActivityTest {
         assertFalse(GlassUi.supported("Android 6.0; Chrome/44.0.2403.119 Mobile"));
         assertFalse(GlassUi.supported("Chrome/92.0"));
         assertTrue(GlassUi.supported("Android 6.0; wv) Version/4.0 Chrome/106.0.0.0 Mobile"));
+    }
+
+    @Implements(WebView.class)
+    public static class LoadingWebView extends ShadowWebView {
+        WebView.VisualStateCallback firstFrame;
+        @Implementation protected void postVisualStateCallback(long id, WebView.VisualStateCallback callback) {
+            firstFrame = callback;
+        }
+    }
+
+    @Test @Config(shadows = LoadingWebView.class)
+    public void startupKeepsNativeFallbackHiddenUntilWebViewFails() {
+        ShadowWebSettings.setDefaultUserAgent("Chrome/106.0");
+        launch();
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        View fallback = content.getChildAt(0);
+        WebView web = (WebView) content.getChildAt(1);
+        assertEquals(View.GONE, fallback.getVisibility());
+        assertEquals(View.INVISIBLE, web.getVisibility());
+        LoadingWebView loading = (LoadingWebView) shadowOf(web);
+        loading.getWebViewClient().onPageFinished(web, GlassUi.PAGE);
+        var page = loading.getCreatedPorts().get(0)[1];
+        page.postMessage(new WebMessage("{\"action\":\"ready\"}"));
+        idle();
+        assertEquals(View.INVISIBLE, web.getVisibility());
+        loading.firstFrame.onComplete(0);
+        assertEquals(View.VISIBLE, web.getVisibility());
+        assertEquals(View.GONE, fallback.getVisibility());
+        page.postMessage(new WebMessage("{\"action\":\"fallback\"}"));
+        idle();
+        assertEquals(View.VISIBLE, fallback.getVisibility());
+        assertNull(web.getParent());
+    }
+
+    @Test public void stalledWebViewRestoresNativeControls() {
+        ShadowWebSettings.setDefaultUserAgent("Chrome/106.0");
+        launch();
+        assertFalse(activity.findViewById(R.id.speak).isShown());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(8));
+        assertTrue(activity.findViewById(R.id.speak).isShown());
     }
 
     @Test @Config(sdk = {23, 34})
@@ -574,6 +624,180 @@ public class MainActivityTest {
         assertTrue(button.isEnabled());
         toggle();
         assertEquals(View.VISIBLE, editor().getVisibility());
+    }
+
+    private static Voice voice(String tag, boolean network, String... features) {
+        return new Voice(tag, Locale.forLanguageTag(tag), Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL,
+                network, Set.of(features));
+    }
+
+    @Test public void onlyInstalledOfflineVoicesMatchAndTheSelectedRegionWins() {
+        for (Language language : Language.values()) {
+            Locale locale = Locale.forLanguageTag(language.speechTag);
+            Voice exact = voice(language.speechTag, false);
+            Voice network = voice(language.speechTag, true);
+            Voice missing = voice(language.speechTag, false, TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED);
+            Voice other = voice("zh-CN", false);
+            assertNull(TranslationReader.offlineVoice(Set.of(network, missing, other), locale));
+            assertSame(exact, TranslationReader.offlineVoice(Set.of(exact, network, missing, other), locale));
+        }
+        Voice uk = voice("en-GB", false), us = voice("en-US", false);
+        assertSame(us, TranslationReader.offlineVoice(Set.of(uk, us), Locale.US));
+        assertSame(uk, TranslationReader.offlineVoice(Set.of(uk), Locale.US));
+    }
+
+    private void translated(String result) {
+        launch();
+        assertEquals(View.GONE, activity.findViewById(R.id.read_translation).getVisibility());
+        toggle();
+        select(Language.JAPANESE);
+        activity.fake.ready = true;
+        editor().setText("早上好。");
+        translateText();
+        assertEquals(View.GONE, activity.findViewById(R.id.read_translation).getVisibility());
+        activity.fake.result.setResult(result);
+        idle();
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.read_translation).getVisibility());
+    }
+
+    private ShadowTextToSpeech startReading() {
+        activity.action("readTranslation", new JSONObject());
+        assertEquals(activity.getString(R.string.stop_reading), text(R.id.read_translation));
+        return shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance());
+    }
+
+    @Test @Config(sdk = {23, 34})
+    public void readsOnlyTheCurrentTranslationThenReleasesTheSystemEngine() throws Exception {
+        translated("おはよう。");
+        ShadowTextToSpeech.addVoice(voice("en-US", false));
+        ShadowTextToSpeech.addVoice(voice("ja-JP", false));
+        var reader = startReading();
+        assertTrue(activity.glassState().getBoolean("reading"));
+        reader.getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        idle();
+        assertEquals(Locale.JAPAN, reader.getCurrentVoice().getLocale());
+        assertEquals("おはよう。", reader.getLastSpokenText());
+        assertTrue(reader.isShutdown());
+        assertFalse(activity.glassState().getBoolean("reading"));
+        assertEquals(activity.getString(R.string.read_translation), text(R.id.read_translation));
+        assertEquals("", activity.glassState().getString("readerNotice"));
+    }
+
+    @Test public void missingOfflineVoiceDoesNotLoseOrSpeakTheTranslation() throws Exception {
+        translated("おはよう。");
+        ShadowTextToSpeech.addVoice(voice("ja-JP", true));
+        var reader = startReading();
+        reader.getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        idle();
+        assertNull(reader.getLastSpokenText());
+        assertTrue(reader.isShutdown());
+        assertTrue(activity.glassState().getString("readerNotice").contains("日语离线语音包"));
+        activity.action("copyOutput", new JSONObject());
+        var clip = activity.getSystemService(ClipboardManager.class).getPrimaryClip();
+        assertEquals("おはよう。", clip.getItemAt(0).getText().toString());
+        var retry = startReading();
+        assertEquals("", activity.glassState().getString("readerNotice"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11));
+        assertTrue(retry.isShutdown());
+        assertEquals(activity.getString(R.string.reader_unavailable), activity.glassState().getString("readerNotice"));
+    }
+
+    @Test public void stopOrEditDiscardsPendingSpeechIncludingLateCallbacks() throws Exception {
+        translated("おはよう。");
+        ShadowTextToSpeech.addVoice(voice("ja-JP", false));
+        var first = startReading();
+        activity.findViewById(R.id.read_translation).performClick();
+        assertTrue(first.isShutdown());
+        var second = startReading();
+        first.getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        idle();
+        assertNull(first.getLastSpokenText());
+        assertTrue(activity.glassState().getBoolean("reading"));
+        activity.action("stopReading", new JSONObject());
+        assertTrue(second.isShutdown());
+        var editing = startReading();
+        editor().append("！");
+        assertTrue(editing.isShutdown());
+        assertFalse(activity.glassState().getBoolean("reading"));
+        assertEquals(View.GONE, activity.findViewById(R.id.read_translation).getVisibility());
+    }
+
+    @Test public void directionBackgroundAndLanguageChangesStopPendingSpeech() {
+        translated("おはよう。");
+        var direction = startReading();
+        toggle();
+        assertTrue(direction.isShutdown());
+        assertEquals(View.GONE, activity.findViewById(R.id.read_translation).getVisibility());
+        toggle();
+        var pause = startReading();
+        controller.pause();
+        assertTrue(pause.isShutdown());
+        controller.resume();
+        var changing = startReading();
+        select(Language.FRENCH);
+        assertTrue(changing.isShutdown());
+        assertEquals(View.GONE, activity.findViewById(R.id.read_translation).getVisibility());
+    }
+
+    @Implements(TextToSpeech.class)
+    public static class PlayingReader extends ShadowTextToSpeech {
+        String utterance;
+        @Implementation @Override protected int speak(CharSequence text, int queue, Bundle params, String id) {
+            utterance = id;
+            getUtteranceProgressListener().onStart(id);
+            return TextToSpeech.SUCCESS;
+        }
+    }
+
+    private PlayingReader playing() {
+        var player = (PlayingReader) startReading();
+        player.getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        idle();
+        assertNotNull(player.utterance);
+        assertFalse(player.isShutdown());
+        return player;
+    }
+
+    @Test @Config(shadows = PlayingReader.class)
+    public void activeReadingStopsOnTapRetranslationAndClearAndHandlesEngineErrors() throws Exception {
+        translated("おはよう。");
+        ShadowTextToSpeech.addVoice(voice("ja-JP", false));
+        var first = playing();
+        activity.action("stopReading", new JSONObject());
+        assertTrue(first.isShutdown());
+        var second = playing();
+        first.getUtteranceProgressListener().onDone(first.utterance);
+        idle();
+        assertTrue(activity.glassState().getBoolean("reading"));
+        second.getUtteranceProgressListener().onError(second.utterance, TextToSpeech.ERROR_OUTPUT);
+        idle();
+        assertTrue(second.isShutdown());
+        assertEquals(activity.getString(R.string.reader_failed), activity.glassState().getString("readerNotice"));
+        var retry = playing();
+        activity.fake.result = new TaskCompletionSource<>();
+        translateText();
+        assertTrue(retry.isShutdown());
+        activity.fake.result.setResult("おはようございます。");
+        idle();
+        var last = playing();
+        activity.action("clear", new JSONObject());
+        assertTrue(last.isShutdown());
+        assertEquals("", activity.glassState().getString("result"));
+        assertFalse(activity.glassState().getBoolean("reading"));
+    }
+
+    @Test public void readsLongResultsInOrderWithoutSplittingSupplementaryCharacters() {
+        int limit = TextToSpeech.getMaxSpeechInputLength();
+        String result = "あ".repeat(limit - 1) + "😀おはよう。";
+        translated(result);
+        ShadowTextToSpeech.addVoice(voice("ja-JP", false));
+        var reader = startReading();
+        reader.getOnInitListener().onInit(TextToSpeech.SUCCESS);
+        idle();
+        assertEquals(2, reader.getSpokenTextList().size());
+        assertEquals("😀おはよう。", reader.getLastSpokenText());
+        assertEquals(result, String.join("", reader.getSpokenTextList()));
+        assertTrue(reader.isShutdown());
     }
 
     private void assertBetween(int sourceId, int outputId) {

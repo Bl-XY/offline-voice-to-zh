@@ -23,5 +23,6 @@
     <item name="translate_text" type="id" />
     <item name="copy_original" type="id" />
     <item name="copy_output" type="id" />
+    <item name="read_translation" type="id" />
     <item name="clear" type="id" />
 </resources>

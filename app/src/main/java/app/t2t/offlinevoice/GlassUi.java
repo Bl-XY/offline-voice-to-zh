@@ -115,11 +115,18 @@ final class GlassUi {
                             JSONObject data = new JSONObject(message.getData());
                             String action = data.getString("action");
                             if (action.equals("fallback")) { fail(); return; }
-                            if (action.equals("ready")) {
-                                active = true;
-                                nativeUi.setVisibility(View.GONE);
-                                web.setVisibility(View.VISIBLE);
-                                web.requestApplyInsets();
+                            if (action.equals("ready") && !active) {
+                                // React has mounted, but the first frame may still be in the renderer.
+                                web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                                    @Override public void onComplete(long id) {
+                                        if (closed || active) return;
+                                        active = true;
+                                        web.setVisibility(View.VISIBLE);
+                                        web.requestApplyInsets();
+                                        host.action("ready", data);
+                                    }
+                                });
+                                return;
                             }
                             if (active || action.equals("init")) host.action(action, data);
                         } catch (JSONException invalid) { fail(); }
@@ -128,6 +135,8 @@ final class GlassUi {
                 view.postWebMessage(new WebMessage("voice", new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
             }
         });
+        // Never draw fallback controls behind the loading WebView.
+        nativeUi.setVisibility(View.GONE);
         web.setVisibility(View.INVISIBLE);
         activity.addContentView(web, new FrameLayout.LayoutParams(-1,-1));
         web.loadUrl(PAGE);

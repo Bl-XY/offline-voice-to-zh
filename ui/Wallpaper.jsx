@@ -5,10 +5,13 @@ export default function Wallpaper({dark}) {
   const canvas = useRef(null)
   useLayoutEffect(() => {
     const c = canvas.current, g = c.getContext('2d')
-    function draw() {
+    function draw(resize) {
       const scale = Math.min(2, devicePixelRatio)
-      c.width = Math.round(c.clientWidth * scale)
-      c.height = Math.round(c.clientHeight * scale)
+      const width = Math.round(c.clientWidth * scale), height = Math.round(c.clientHeight * scale)
+      // ResizeObserver also fires on subscribe, immediately after each theme draw.
+      if(resize && width===c.width && height===c.height) return
+      c.width = width
+      c.height = height
       g.setTransform(c.width / 420, 0, 0, c.height / 900, 0, 0)
       function fold(path, coords, colors, night) {
         const fill = g.createLinearGradient(...coords)
